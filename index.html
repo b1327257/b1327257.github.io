@@ -465,6 +465,9 @@ a {
   align-items: center;
   width: 100%;
   gap: 7px;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .app-icon-box {
@@ -511,31 +514,9 @@ a {
   line-height: 1.28;
 }
 
-.tile-menu-btn {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
+.tile-card.pressing {
+  transform: scale(0.92);
 }
-
-.tile-card:hover .tile-menu-btn,
-.tile-card:focus-within .tile-menu-btn {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .tile-menu-btn { opacity: 0.75; }
-}
-
-.tile-menu-btn:hover { background: var(--surface); color: var(--text); }
 
 .status-badge {
   position: absolute;
@@ -1145,6 +1126,7 @@ dialog.action-sheet {
       <button class="org-chip active" data-org-action="hide" type="button">タップで非表示</button>
       <button class="org-chip" data-org-action="pin" type="button">タップでピン留め</button>
       <button class="org-chip" data-org-action="order" type="button">並び替え</button>
+      <button class="org-chip" data-org-action="menu" type="button">編集</button>
     </div>
     <button id="btn-organize-done" class="btn-primary" type="button">完了</button>
   </div>
@@ -1906,9 +1888,10 @@ dialog.action-sheet {
   }
 
   function getCurrentRepoName(username) {
-    if (location.hostname.toLowerCase() === `${username.toLowerCase()}.github.io`) {
+    const host = `${username.toLowerCase()}.github.io`;
+    if (location.hostname.toLowerCase() === host) {
       const seg = location.pathname.split('/').filter(Boolean)[0];
-      return seg || '';
+      return seg || host;
     }
     return '';
   }
@@ -2121,7 +2104,6 @@ dialog.action-sheet {
             </div>
             <span class="tile-title">${escapeHtml(app.title)}</span>
           </a>
-          ${(!restrictedTopic && !organizeMode) ? `<button type="button" class="tile-menu-btn" data-menu-id="${escapeHtml(app.id)}" aria-label="${escapeHtml(app.title)}のメニュー">⋯</button>` : ''}
           ${(organizeMode && organizeAction === 'order') ? `
             <div class="order-btns" style="margin-top:4px;">
               <button type="button" class="mini-btn" data-move-id="${escapeHtml(app.id)}" data-dir="-1" aria-label="前へ">◀</button>
@@ -2543,6 +2525,8 @@ dialog.action-sheet {
     $('btn-add').addEventListener('click', () => openAppDialog(null));
     $('btn-settings').addEventListener('click', openSettingsDialog);
 
+    let longPressTriggered = false;
+
     // App content delegation
     $('app-content').addEventListener('click', (e) => {
       const moveBtn = e.target.closest('[data-move-id]');
@@ -2566,6 +2550,12 @@ dialog.action-sheet {
       const app = state.apps.find((a) => a.id === appId);
       if (!app) return;
 
+      if (longPressTriggered) {
+        e.preventDefault();
+        longPressTriggered = false;
+        return;
+      }
+
       if (organizeMode) {
         e.preventDefault();
         if (organizeAction === 'hide') {
@@ -2577,6 +2567,8 @@ dialog.action-sheet {
           app.pinned = !app.pinned;
           saveState();
           render();
+        } else if (organizeAction === 'menu') {
+          openActionSheet(app.id);
         }
         return;
       }
@@ -2585,6 +2577,50 @@ dialog.action-sheet {
       app.lastOpenedAt = new Date().toISOString();
       saveState();
     });
+
+    // Long-press on touch devices to open app menu cleanly without cluttering icons
+    let longPressTimer = null;
+    let longPressStart = null;
+    let longPressCard = null;
+    const clearLongPress = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      if (longPressCard) {
+        longPressCard.classList.remove('pressing');
+        longPressCard = null;
+      }
+      longPressStart = null;
+    };
+
+    $('app-content').addEventListener('pointerdown', (e) => {
+      if (restrictedTopic || organizeMode || e.pointerType === 'mouse') return;
+      if (e.target.closest('button')) return;
+      const card = e.target.closest('[data-app-id]');
+      if (!card) return;
+      longPressTriggered = false;
+      longPressStart = { x: e.clientX, y: e.clientY };
+      longPressCard = card;
+      card.classList.add('pressing');
+      longPressTimer = setTimeout(() => {
+        longPressTriggered = true;
+        const id = card.dataset.appId;
+        clearLongPress();
+        if (navigator.vibrate) navigator.vibrate(15);
+        openActionSheet(id);
+      }, 450);
+    }, { passive: true });
+
+    $('app-content').addEventListener('pointermove', (e) => {
+      if (!longPressStart) return;
+      if (Math.hypot(e.clientX - longPressStart.x, e.clientY - longPressStart.y) > 10) {
+        clearLongPress();
+      }
+    }, { passive: true });
+
+    $('app-content').addEventListener('pointerup', clearLongPress, { passive: true });
+    $('app-content').addEventListener('pointercancel', clearLongPress, { passive: true });
 
     // Context menu (right click on desktop)
     $('app-content').addEventListener('contextmenu', (e) => {
